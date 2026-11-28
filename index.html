@@ -554,6 +554,16 @@
   .daytype-badge{display:inline-block;font-family:'DM Mono',monospace;font-size:9px;padding:2px 8px;border-radius:10px;border:1px solid #333;color:#888;margin-left:8px;vertical-align:middle;letter-spacing:1px;}
   .daytype-badge.rest{border-color:#fbbf24;color:#fbbf24;}
   .daytype-badge.train{border-color:#4ade80;color:#4ade80;}
+  .restday-row{margin:10px 0 0;}
+  .restday-btn{width:100%;padding:9px 10px;border-radius:8px;border:1px solid #333;background:#141414;color:#ccc;font-family:'DM Mono',monospace;font-size:11px;cursor:pointer;text-align:center;}
+  .restday-btn:hover:not(:disabled){border-color:#fbbf24;color:#fbbf24;}
+  .restday-btn.undo{border-color:#fbbf24;color:#fbbf24;}
+  .restday-btn:disabled{opacity:.5;cursor:default;}
+  .restday-note{font-family:'DM Mono',monospace;font-size:9px;color:#666;margin-top:5px;line-height:1.5;text-align:center;}
+  body.light .restday-btn{background:#fff;border-color:#d8d2c4;color:#5c5349;}
+  body.light .restday-btn:hover:not(:disabled){border-color:#a09020;color:#5c4a10;}
+  body.light .restday-btn.undo{border-color:#a09020;color:#5c4a10;}
+  body.light .restday-note{color:#8a8172;}
   /* Extended progress bar */
   .prog-bar-wrap{position:relative;height:6px;background:#1a1a1a;border-radius:3px;overflow:visible;margin-top:4px;}
   .prog-bar-bg{position:absolute;inset:0;background:#1a1a1a;border-radius:3px;overflow:hidden;}
@@ -648,6 +658,7 @@
     </div>
 
     <div id="pane-day" class="pane">
+      <div class="restday-row" id="restday-row"></div>
       <div class="sec">Measurements</div>
       <div class="meas-grid">
         <div><label class="field-lbl">Weight AM (lbs)</label><input type="number" inputmode="decimal" id="wt-am" onblur="saveMeas('wt-am')" placeholder="169.4" step="0.1"></div>
@@ -1217,7 +1228,7 @@ async function api(path, body) {
   // Auto-inject user_id for data endpoints. The worker ignores this whenever
   // a session token is presented — it's the compatibility fallback for the
   // rollout window and costs nothing to keep sending.
-  const dataEndpoints = ['/meals/', '/meas/', '/history/', '/cache/', '/fooditems/', '/presets/', '/dexa/', '/phases/'];
+  const dataEndpoints = ['/meals/', '/meas/', '/history/', '/cache/', '/fooditems/', '/presets/', '/dexa/', '/phases/', '/restdays/'];
   if (currentUser && dataEndpoints.some(e => path.startsWith(e))) {
     body = { ...body, user_id: currentUser.id };
   }
@@ -1305,15 +1316,9 @@ async function loadDay(d) {
   // Clear the quick-entry fields when switching days
   ['sf-food','sf-wt','sf-cal','sf-pro'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
 
-  // Update day label
-  const lbl = document.getElementById("day-label");
-  const isTod = isToday(d);
-  const dateStr = isTod
-    ? "TODAY — " + d.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"}).toUpperCase()
-    : d.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric",year:"numeric"}).toUpperCase();
-  const dayType = getDayType(dateKey(d));
-  lbl.innerHTML = dateStr + (CYCLE_LEN ? ` <span class="daytype-badge ${dayType}">${dayType === 'rest' ? '🛋' : '🏋️'}</span>` : '');
-  lbl.className = "day-label" + (isTod ? " today" : "");
+  // Update day label (+ rest-day badge) and the rest-day toggle row
+  renderDayLabel();
+  renderRestDayRow();
 
   // Disable chat for past days? No — allow editing any day
   // Load meals
@@ -1475,13 +1480,83 @@ function proteinTargetFor(atDate, liveWeight) {
 
 // Day type from the training cycle: 'train' | 'rest'. Without a configured
 // cycle every day is a training day (previous behavior).
+// A rest day inserted from the Day tab makes that date a rest day and pauses
+// the cycle: the next day picks up the cycle day the inserted day would have
+// been, so each insert moves every later cycle day one slot later. An insert
+// on a day the pattern already calls rest changes nothing, so it doesn't
+// shift the days after it.
 function getDayType(dateStr) {
+  if (REST_DAY_INSERTS.has(dateStr)) return 'rest';
   if (!CYCLE_LEN || CYCLE_LEN < 2 || !CYCLE_PATTERN || CYCLE_PATTERN.length !== CYCLE_LEN || !CYCLE_ANCHOR) return 'train';
   const dayMs = 86400000;
   const d = Date.parse(dateStr + 'T12:00:00'), a = Date.parse(CYCLE_ANCHOR + 'T12:00:00');
   if (isNaN(d) || isNaN(a)) return 'train';
-  const idx = ((Math.round((d - a) / dayMs) % CYCLE_LEN) + CYCLE_LEN) % CYCLE_LEN;
+  const days = Math.round((d - a) / dayMs);
+  let insertsBefore = 0;
+  REST_DAY_INSERTS.forEach(x => {
+    if (x >= dateStr) return;
+    const xd = Date.parse(x + 'T12:00:00');
+    if (isNaN(xd)) return;
+    const xIdx = ((Math.round((xd - a) / dayMs) % CYCLE_LEN) + CYCLE_LEN) % CYCLE_LEN;
+    if (CYCLE_PATTERN[xIdx] !== 'R') insertsBefore++;
+  });
+  const idx = ((days - insertsBefore) % CYCLE_LEN + CYCLE_LEN) % CYCLE_LEN;
   return CYCLE_PATTERN[idx] === 'R' ? 'rest' : 'train';
+}
+
+// Day-tab rest-day toggle: insert (or remove) a rest day for the day on
+// screen. The server is the source of truth; the local set is replaced with
+// whatever it returns.
+async function toggleRestDay() {
+  const ds = dateKey(activeDate);
+  // A day the cycle already calls rest has nothing to insert.
+  if (!REST_DAY_INSERTS.has(ds) && getDayType(ds) === 'rest') return;
+  const btn = document.getElementById('restday-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/restdays/toggle', {date: ds});
+    if (Array.isArray(res.dates)) REST_DAY_INSERTS = new Set(res.dates);
+  } catch(e) {
+    // Leave the local set as-is; the row re-renders in its previous state.
+  }
+  renderDayLabel();
+  renderRestDayRow();
+  updateUI();
+  refreshInsight();
+}
+
+function renderDayLabel() {
+  const d = activeDate;
+  const lbl = document.getElementById("day-label");
+  const isTod = isToday(d);
+  const dateStr = isTod
+    ? "TODAY — " + d.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"}).toUpperCase()
+    : d.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric",year:"numeric"}).toUpperCase();
+  const ds = dateKey(d);
+  const dayType = getDayType(ds);
+  // The badge shows whenever the cycle is configured, or when this day is an
+  // inserted rest day (so it still reads as rest with no cycle set).
+  lbl.innerHTML = dateStr + ((CYCLE_LEN || REST_DAY_INSERTS.has(ds)) ? ` <span class="daytype-badge ${dayType}">${dayType === 'rest' ? '🛋' : '🏋️'}</span>` : '');
+  lbl.className = "day-label" + (isTod ? " today" : "");
+}
+
+function renderRestDayRow() {
+  const row = document.getElementById('restday-row');
+  if (!row) return;
+  const ds = dateKey(activeDate);
+  const inserted = REST_DAY_INSERTS.has(ds);
+  const scheduledRest = !inserted && !!CYCLE_LEN && getDayType(ds) === 'rest';
+  if (inserted) {
+    row.innerHTML = `<button type="button" class="restday-btn undo" id="restday-btn" onclick="toggleRestDay()">↩ Undo rest day</button>
+      <div class="restday-note">Inserted rest day — the cycle picks up tomorrow.</div>`;
+  } else if (scheduledRest) {
+    row.innerHTML = `<button type="button" class="restday-btn" disabled>🛋 Scheduled rest day</button>
+      <div class="restday-note">Already a rest day in your cycle — nothing to change.</div>`;
+  } else {
+    const target = REST_T_USER ? ` (${REST_T_USER} kcal)` : '';
+    row.innerHTML = `<button type="button" class="restday-btn" id="restday-btn" onclick="toggleRestDay()">🛋 Make this a rest day</button>
+      <div class="restday-note">Today becomes a rest day${target} — tomorrow picks up today's cycle day.</div>`;
+  }
 }
 
 // Calorie target for a specific date: the rest-day target on rest days (when
@@ -2938,6 +3013,16 @@ async function loadHistory() {
   datesWithData = new Set(historyData.map(e=>e.date));
 }
 
+// Inserted rest days (Day-tab overrides) for this user.
+async function loadRestDayInserts() {
+  try {
+    const data = await api('/restdays/load', {});
+    REST_DAY_INSERTS = new Set(Array.isArray(data) ? data : []);
+  } catch(e) {
+    REST_DAY_INSERTS = new Set();
+  }
+}
+
 function formatDate(d) {
   const dt = new Date(d + 'T00:00:00');
   if (isNaN(dt)) return d;
@@ -4241,7 +4326,9 @@ async function refreshInsight(forceGenerate = false) {
   const TDEE = TDEE_USER || 2100;
   const CAL_TARGET = calBudgetFor(dateKey(activeDate));  // rest-day target applies on rest days
   const dayTypeNote = getDayType(dateKey(activeDate)) === 'rest' && REST_T_USER
-    ? ' Today is a scheduled rest day, which is why the calorie goal is lower than usual.'
+    ? (REST_DAY_INSERTS.has(dateKey(activeDate))
+      ? ' You made today a rest day, which is why the calorie goal is lower than usual — the cycle picks up tomorrow.'
+      : ' Today is a scheduled rest day, which is why the calorie goal is lower than usual.')
     : '';
   const PRO_T = PRO_T_TODAY;
   const proRemaining = PRO_T - pro;
@@ -4337,7 +4424,9 @@ async function sendDayChat() {
   const TDEE = TDEE_USER || 2100;
   const CAL_TARGET = calBudgetFor(dateKey(activeDate));
   const dayTypeNote = getDayType(dateKey(activeDate)) === 'rest' && REST_T_USER
-    ? ' Today is a scheduled rest day, which is why the calorie goal is lower than usual.'
+    ? (REST_DAY_INSERTS.has(dateKey(activeDate))
+      ? ' You made today a rest day, which is why the calorie goal is lower than usual — the cycle picks up tomorrow.'
+      : ' Today is a scheduled rest day, which is why the calorie goal is lower than usual.')
     : '';
 
   msgs.insertAdjacentHTML('beforeend', `<div class="msg-user fade" style="justify-content:flex-end;display:flex;margin-bottom:6px;"><div class="qa-bubble">${esc(text)}</div></div>`);
@@ -5202,6 +5291,9 @@ let REST_T_USER = null;
 let CYCLE_LEN = null;
 let CYCLE_PATTERN = '';
 let CYCLE_ANCHOR = '';
+// Dates (YYYY-MM-DD) made rest days from the Day tab. Each one pauses the
+// cycle: the day after it picks up the cycle day it would have been.
+let REST_DAY_INSERTS = new Set();
 let PRO_T_USER = 120;
 let PRO_RATIO_USER = 1.0; // g protein per lb bodyweight — used to recompute each day's target off that day's weight
 let TDEE_USER = 2100;
@@ -5786,6 +5878,7 @@ function estimateBodyCompOn(dateStr, weightOnDate) {
 // ── Leaderboard ────────────────────────────────────────────────────────────
 async function boot() {
   await loadHistory();
+  await loadRestDayInserts();
   await loadDay(new Date());
   await loadFoodLog();
   await loadPhases();

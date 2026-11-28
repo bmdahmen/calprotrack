@@ -408,6 +408,33 @@ export default {
       return json(results);
     }
 
+    // Inserted rest days (Day-tab overrides): one date = one paused cycle
+    // day. The table is created on first use — wrangler deploy never applies
+    // D1 migrations on its own and the CI token lacks D1 permission.
+    const REST_DAYS_DDL = 'CREATE TABLE IF NOT EXISTS rest_day_inserts (date TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT, PRIMARY KEY(date, user_id))';
+    if (path === '/restdays/load') {
+      const user_id = resolveUser(body.user_id);
+      if (!user_id) return authError();
+      await env.DB.prepare(REST_DAYS_DDL).run();
+      const { results } = await env.DB.prepare('SELECT date FROM rest_day_inserts WHERE user_id=? ORDER BY date ASC').bind(user_id).all();
+      return json(results.map(r => r.date));
+    }
+    if (path === '/restdays/toggle') {
+      const user_id = resolveUser(body.user_id);
+      if (!user_id) return authError();
+      const { date } = body;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return json({ error: 'date must be YYYY-MM-DD' }, 400);
+      await env.DB.prepare(REST_DAYS_DDL).run();
+      const existing = await env.DB.prepare('SELECT date FROM rest_day_inserts WHERE date=? AND user_id=?').bind(date, user_id).first();
+      if (existing) {
+        await env.DB.prepare('DELETE FROM rest_day_inserts WHERE date=? AND user_id=?').bind(date, user_id).run();
+      } else {
+        await env.DB.prepare('INSERT INTO rest_day_inserts (date, user_id, created_at) VALUES (?,?,?)').bind(date, user_id, new Date().toISOString()).run();
+      }
+      const { results } = await env.DB.prepare('SELECT date FROM rest_day_inserts WHERE user_id=? ORDER BY date ASC').bind(user_id).all();
+      return json({ inserted: !existing, dates: results.map(r => r.date) });
+    }
+
     if (path === '/dexa/save') {
       const { dexa_scans } = body;
       const user_id = resolveUser(body.user_id);
