@@ -668,7 +668,11 @@
       </div>
       <div class="meas-grid" style="margin-top:12px;">
         <div><label class="field-lbl">Cardio to eat back (kcal)</label><input type="number" inputmode="numeric" id="cardio-eatback" step="1" min="0" placeholder="0" onblur="saveEatBack()"></div>
-        <div><label class="field-lbl">Adjust target (kcal)</label><input type="number" inputmode="numeric" id="target-adj" step="1" placeholder="-200" onblur="saveTargetAdj()"></div>
+        <div><label class="field-lbl">Target up (kcal)</label><input type="number" inputmode="numeric" id="target-up" step="1" min="0" placeholder="0" onblur="saveTargetUp()"></div>
+      </div>
+      <div class="meas-grid" style="margin-top:12px;">
+        <div><label class="field-lbl">Target down (kcal)</label><input type="number" inputmode="numeric" id="target-down" step="1" min="0" placeholder="200" onblur="saveTargetDown()"></div>
+        <div class="restday-note" style="align-self:center">Down subtracts from today's target; up adds to it.</div>
       </div>
       <button type="button" class="hist-coach-toggle" id="more-meas-toggle" onclick="toggleMoreMeasurements()">+ More measurements</button>
       <div class="meas-grid" id="more-meas-grid" style="display:none;margin-top:8px;">
@@ -1381,12 +1385,17 @@ async function loadDay(d) {
     setFieldSaved(ebEl, !!(ebRow && ebRow.cardio_eatback));
   }
 
-  // Same for the target-adjustment input: a saved adjustment must be in the
-  // field before autoSaveDay() runs, or the load would wipe it with null.
-  const adjEl = document.getElementById('target-adj');
-  if (adjEl) {
-    adjEl.value = ebRow && ebRow.target_adjustment ? ebRow.target_adjustment : '';
-    setFieldSaved(adjEl, !!(ebRow && ebRow.target_adjustment));
+  // Same for the target up/down inputs: saved values must be in the fields
+  // before autoSaveDay() runs, or the load would wipe them with null.
+  const upEl = document.getElementById('target-up');
+  if (upEl) {
+    upEl.value = ebRow && ebRow.target_adjust_up ? ebRow.target_adjust_up : '';
+    setFieldSaved(upEl, !!(ebRow && ebRow.target_adjust_up));
+  }
+  const downEl = document.getElementById('target-down');
+  if (downEl) {
+    downEl.value = ebRow && ebRow.target_adjust_down ? ebRow.target_adjust_down : '';
+    setFieldSaved(downEl, !!(ebRow && ebRow.target_adjust_down));
   }
 
   updateUI();
@@ -1585,15 +1594,15 @@ function dayEatBack() {
 }
 
 // A day's real budget: base target plus any cardio calories the user chose
-// to eat back that day, plus any manual target adjustment (negative lowers
-// it — the mirror image of the cardio eat-back). For the day on screen this
-// reads the live inputs; for other dates it reads the saved history row.
-// Floored at 0: a huge cut can't make a negative budget.
+// to eat back that day, plus the manual target-up bump, minus the manual
+// target-down cut. For the day on screen this reads the live inputs; for
+// other dates it reads the saved history row. Floored at 0: a huge cut
+// can't make a negative budget.
 function calBudgetFor(dateStr) {
   const base = calTargetFor(dateStr);
-  if (dateStr === dateKey(activeDate)) return Math.max(0, base + dayEatBack() + dayTargetAdj());
+  if (dateStr === dateKey(activeDate)) return Math.max(0, base + dayEatBack() + dayTargetUp() - dayTargetDown());
   const row = historyData.find(e => e.date === dateStr);
-  return Math.max(0, base + (row && row.cardio_eatback ? row.cardio_eatback : 0) + (row && row.target_adjustment ? row.target_adjustment : 0));
+  return Math.max(0, base + (row && row.cardio_eatback ? row.cardio_eatback : 0) + (row && row.target_adjust_up ? row.target_adjust_up : 0) - (row && row.target_adjust_down ? row.target_adjust_down : 0));
 }
 
 // Value to persist for the viewed day's cardio eat-back: the live input when
@@ -1617,32 +1626,56 @@ function saveEatBack() {
   autoSaveDay();
 }
 
-// Signed target adjustment for the day on screen, from the adjust-target
-// input in the food log pane (0 when blank). Negative lowers the day's
-// budget, positive raises it.
-function dayTargetAdj() {
-  const el = document.getElementById('target-adj');
+// Manual target bump for the day on screen, from the target-up input in
+// the food log pane (0 when blank). Always non-negative.
+function dayTargetUp() {
+  const el = document.getElementById('target-up');
   if (!el) return 0;
   const n = parseInt(el.value);
-  return isNaN(n) ? 0 : n;
+  return isNaN(n) ? 0 : Math.max(0, n);
 }
 
-// Value to persist for the viewed day's target adjustment: the live input
-// when set, otherwise the already-saved value — so a day load that hasn't
-// populated the input yet can't wipe a stored value with null.
-function targetAdjToSave() {
-  const el = document.getElementById('target-adj');
+// Manual target cut for the day on screen, from the target-down input in
+// the food log pane (0 when blank). Always non-negative; subtracted in
+// calBudgetFor.
+function dayTargetDown() {
+  const el = document.getElementById('target-down');
+  if (!el) return 0;
+  const n = parseInt(el.value);
+  return isNaN(n) ? 0 : Math.max(0, n);
+}
+
+// Values to persist for the viewed day's target up/down: the live inputs
+// when set, otherwise the already-saved values — so a day load that hasn't
+// populated the inputs yet can't wipe stored values with null.
+function targetUpToSave() {
+  const el = document.getElementById('target-up');
   if (el && el.value !== '') {
     const n = parseInt(el.value);
-    return isNaN(n) ? null : n;
+    return isNaN(n) ? null : Math.max(0, n);
   }
   const row = historyData.find(e => e.date === dateKey(activeDate));
-  return row && row.target_adjustment ? row.target_adjustment : null;
+  return row && row.target_adjust_up ? row.target_adjust_up : null;
+}
+function targetDownToSave() {
+  const el = document.getElementById('target-down');
+  if (el && el.value !== '') {
+    const n = parseInt(el.value);
+    return isNaN(n) ? null : Math.max(0, n);
+  }
+  const row = historyData.find(e => e.date === dateKey(activeDate));
+  return row && row.target_adjust_down ? row.target_adjust_down : null;
 }
 
-// Persist the target-adjustment input and refresh the budget display.
-function saveTargetAdj() {
-  const el = document.getElementById('target-adj');
+// Persist the target up/down inputs and refresh the budget display.
+function saveTargetUp() {
+  const el = document.getElementById('target-up');
+  if (el) setFieldSaved(el, !!el.value);
+  updateUI();
+  autoSaveDay();
+}
+function saveTargetDown() {
+  const el = document.getElementById('target-down');
   if (el) setFieldSaved(el, !!el.value);
   updateUI();
   autoSaveDay();
@@ -1701,8 +1734,8 @@ function updateUI() {
   const mode = currentGoalMode || 'deficit';
 
   const EB_TXT = dayEatBack() > 0 ? ` · incl. ${dayEatBack()} cardio` : '';
-  const adj = dayTargetAdj();
-  const ADJ_TXT = adj < 0 ? ` · ${adj} target` : adj > 0 ? ` · +${adj} target` : '';
+  const up = dayTargetUp(), down = dayTargetDown();
+  const ADJ_TXT = (up > 0 ? ` · +${up} target` : '') + (down > 0 ? ` · −${down} target` : '');
   document.getElementById("cal-txt").textContent = `${cal} / ${CAL_T_EFF}` + EB_TXT + ADJ_TXT + (remCal>0?` · ${remCal} left`:" · OVER");
   document.getElementById("pro-txt").textContent = `${pro}g / ${PRO_T_EFF}g` + (remPro>0?` · ${remPro}g left`:" · ✓");
 
@@ -3003,7 +3036,8 @@ async function autoSaveDay() {
     bpSystolic: parseInt(document.getElementById("bp-sys").value)||null,
     bpDiastolic: parseInt(document.getElementById("bp-dia").value)||null,
     cardio_eatback: eatBackToSave(),
-    target_adjustment: targetAdjToSave(),
+    target_adjust_up: targetUpToSave(),
+    target_adjust_down: targetDownToSave(),
   });
   datesWithData.add(dateKey(activeDate));
   await loadHistory();
@@ -3033,7 +3067,8 @@ async function saveDay() {
     bpSystolic: parseInt(document.getElementById("bp-sys").value)||null,
     bpDiastolic: parseInt(document.getElementById("bp-dia").value)||null,
     cardio_eatback: eatBackToSave(),
-    target_adjustment: targetAdjToSave(),
+    target_adjust_up: targetUpToSave(),
+    target_adjust_down: targetDownToSave(),
   });
   datesWithData.add(dateKey(activeDate));
   await loadHistory();
@@ -4376,8 +4411,9 @@ async function refreshInsight(forceGenerate = false) {
       ? ' You made today a rest day, which is why the calorie goal is lower than usual — the cycle picks up tomorrow.'
       : ' Today is a scheduled rest day, which is why the calorie goal is lower than usual.')
     : '';
-  const adjToday = dayTargetAdj();
-  if (adjToday !== 0) dayTypeNote += ` You manually adjusted today's calorie target by ${adjToday > 0 ? '+' : ''}${adjToday} kcal.`;
+  const upToday = dayTargetUp(), downToday = dayTargetDown();
+  if (upToday > 0) dayTypeNote += ` You raised today's calorie target by ${upToday} kcal.`;
+  if (downToday > 0) dayTypeNote += ` You lowered today's calorie target by ${downToday} kcal.`;
   const PRO_T = PRO_T_TODAY;
   const proRemaining = PRO_T - pro;
   const calRemaining = CAL_TARGET - cal;  // remaining to goal, not TDEE
@@ -4476,8 +4512,9 @@ async function sendDayChat() {
       ? ' You made today a rest day, which is why the calorie goal is lower than usual — the cycle picks up tomorrow.'
       : ' Today is a scheduled rest day, which is why the calorie goal is lower than usual.')
     : '';
-  const adjToday = dayTargetAdj();
-  if (adjToday !== 0) dayTypeNote += ` You manually adjusted today's calorie target by ${adjToday > 0 ? '+' : ''}${adjToday} kcal.`;
+  const upToday = dayTargetUp(), downToday = dayTargetDown();
+  if (upToday > 0) dayTypeNote += ` You raised today's calorie target by ${upToday} kcal.`;
+  if (downToday > 0) dayTypeNote += ` You lowered today's calorie target by ${downToday} kcal.`;
 
   msgs.insertAdjacentHTML('beforeend', `<div class="msg-user fade" style="justify-content:flex-end;display:flex;margin-bottom:6px;"><div class="qa-bubble">${esc(text)}</div></div>`);
   const spId = 'dsp-'+Date.now();

@@ -472,12 +472,12 @@ export default {
     }
 
     if (path === '/history/save') {
-      const { date, calories, protein, fat, carbs, weightAM, weightPM, waistNavel, waistSmallest, chest, neck, thigh, bicep, hips, restingHR, bpSystolic, bpDiastolic, cardio_eatback, target_adjustment } = body;
+      const { date, calories, protein, fat, carbs, weightAM, weightPM, waistNavel, waistSmallest, chest, neck, thigh, bicep, hips, restingHR, bpSystolic, bpDiastolic, cardio_eatback, target_adjust_up, target_adjust_down } = body;
       const user_id = resolveUser(body.user_id);
       if (!user_id) return authError();
       const historySql =
-        'INSERT INTO history (date,calories,protein,fat,carbs,weightAM,weightPM,waistNavel,waistSmallest,chest,neck,thigh,bicep,hips,restingHR,bpSystolic,bpDiastolic,cardio_eatback,target_adjustment,user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(date,user_id) DO UPDATE SET calories=excluded.calories,protein=excluded.protein,fat=excluded.fat,carbs=excluded.carbs,weightAM=excluded.weightAM,weightPM=excluded.weightPM,waistNavel=excluded.waistNavel,waistSmallest=excluded.waistSmallest,chest=excluded.chest,neck=excluded.neck,thigh=excluded.thigh,bicep=excluded.bicep,hips=excluded.hips,restingHR=excluded.restingHR,bpSystolic=excluded.bpSystolic,bpDiastolic=excluded.bpDiastolic,cardio_eatback=excluded.cardio_eatback,target_adjustment=excluded.target_adjustment';
-      const historyArgs = [date, calories||null, protein||null, fat||null, carbs||null, weightAM||null, weightPM||null, waistNavel||null, waistSmallest||null, chest||null, neck||null, thigh||null, bicep||null, hips||null, restingHR||null, bpSystolic||null, bpDiastolic||null, cardio_eatback||null, target_adjustment||null, user_id];
+        'INSERT INTO history (date,calories,protein,fat,carbs,weightAM,weightPM,waistNavel,waistSmallest,chest,neck,thigh,bicep,hips,restingHR,bpSystolic,bpDiastolic,cardio_eatback,target_adjust_up,target_adjust_down,user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(date,user_id) DO UPDATE SET calories=excluded.calories,protein=excluded.protein,fat=excluded.fat,carbs=excluded.carbs,weightAM=excluded.weightAM,weightPM=excluded.weightPM,waistNavel=excluded.waistNavel,waistSmallest=excluded.waistSmallest,chest=excluded.chest,neck=excluded.neck,thigh=excluded.thigh,bicep=excluded.bicep,hips=excluded.hips,restingHR=excluded.restingHR,bpSystolic=excluded.bpSystolic,bpDiastolic=excluded.bpDiastolic,cardio_eatback=excluded.cardio_eatback,target_adjust_up=excluded.target_adjust_up,target_adjust_down=excluded.target_adjust_down';
+      const historyArgs = [date, calories||null, protein||null, fat||null, carbs||null, weightAM||null, weightPM||null, waistNavel||null, waistSmallest||null, chest||null, neck||null, thigh||null, bicep||null, hips||null, restingHR||null, bpSystolic||null, bpDiastolic||null, cardio_eatback||null, target_adjust_up||null, target_adjust_down||null, user_id];
       try {
         await env.DB.prepare(historySql).bind(...historyArgs).run();
       } catch (e) {
@@ -489,11 +489,12 @@ export default {
           'ALTER TABLE history ADD COLUMN fat REAL',
           'ALTER TABLE history ADD COLUMN carbs REAL',
           'ALTER TABLE history ADD COLUMN cardio_eatback INTEGER',
-          'ALTER TABLE history ADD COLUMN target_adjustment INTEGER',
+          'ALTER TABLE history ADD COLUMN target_adjust_up INTEGER',
+          'ALTER TABLE history ADD COLUMN target_adjust_down INTEGER',
         ]) {
           try { await env.DB.prepare(ddl).run(); } catch (e2) { /* already exists */ }
         }
-        await logError(env, { user_id, source: 'schema', type: 'self_heal', message: 'applied migrations 0026/0027/0029 (history fat/carbs/cardio_eatback/target_adjustment) on demand', detail: e.message || String(e) });
+        await logError(env, { user_id, source: 'schema', type: 'self_heal', message: 'applied migrations 0026/0027/0029/0030 (history fat/carbs/cardio_eatback/target_adjust_up/target_adjust_down) on demand', detail: e.message || String(e) });
         await env.DB.prepare(historySql).bind(...historyArgs).run();
       }
       return json({ ok: true });
