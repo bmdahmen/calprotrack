@@ -668,6 +668,7 @@
       </div>
       <div class="meas-grid" style="margin-top:12px;">
         <div><label class="field-lbl">Cardio to eat back (kcal)</label><input type="number" inputmode="numeric" id="cardio-eatback" step="1" min="0" placeholder="0" onblur="saveEatBack()"></div>
+        <div><label class="field-lbl">Adjust target (kcal)</label><input type="number" inputmode="numeric" id="target-adj" step="1" placeholder="-200" onblur="saveTargetAdj()"></div>
       </div>
       <button type="button" class="hist-coach-toggle" id="more-meas-toggle" onclick="toggleMoreMeasurements()">+ More measurements</button>
       <div class="meas-grid" id="more-meas-grid" style="display:none;margin-top:8px;">
@@ -1380,6 +1381,14 @@ async function loadDay(d) {
     setFieldSaved(ebEl, !!(ebRow && ebRow.cardio_eatback));
   }
 
+  // Same for the target-adjustment input: a saved adjustment must be in the
+  // field before autoSaveDay() runs, or the load would wipe it with null.
+  const adjEl = document.getElementById('target-adj');
+  if (adjEl) {
+    adjEl.value = ebRow && ebRow.target_adjustment ? ebRow.target_adjustment : '';
+    setFieldSaved(adjEl, !!(ebRow && ebRow.target_adjustment));
+  }
+
   updateUI();
   // Sync measurements to history on every day load so history stays current
   autoSaveDay();
@@ -1576,13 +1585,15 @@ function dayEatBack() {
 }
 
 // A day's real budget: base target plus any cardio calories the user chose
-// to eat back that day. For the day on screen this reads the live input;
-// for other dates it reads the saved history row.
+// to eat back that day, plus any manual target adjustment (negative lowers
+// it — the mirror image of the cardio eat-back). For the day on screen this
+// reads the live inputs; for other dates it reads the saved history row.
+// Floored at 0: a huge cut can't make a negative budget.
 function calBudgetFor(dateStr) {
   const base = calTargetFor(dateStr);
-  if (dateStr === dateKey(activeDate)) return base + dayEatBack();
+  if (dateStr === dateKey(activeDate)) return Math.max(0, base + dayEatBack() + dayTargetAdj());
   const row = historyData.find(e => e.date === dateStr);
-  return base + (row && row.cardio_eatback ? row.cardio_eatback : 0);
+  return Math.max(0, base + (row && row.cardio_eatback ? row.cardio_eatback : 0) + (row && row.target_adjustment ? row.target_adjustment : 0));
 }
 
 // Value to persist for the viewed day's cardio eat-back: the live input when
@@ -1601,6 +1612,37 @@ function eatBackToSave() {
 // Persist the eat-back input and refresh the budget display.
 function saveEatBack() {
   const el = document.getElementById('cardio-eatback');
+  if (el) setFieldSaved(el, !!el.value);
+  updateUI();
+  autoSaveDay();
+}
+
+// Signed target adjustment for the day on screen, from the adjust-target
+// input in the food log pane (0 when blank). Negative lowers the day's
+// budget, positive raises it.
+function dayTargetAdj() {
+  const el = document.getElementById('target-adj');
+  if (!el) return 0;
+  const n = parseInt(el.value);
+  return isNaN(n) ? 0 : n;
+}
+
+// Value to persist for the viewed day's target adjustment: the live input
+// when set, otherwise the already-saved value — so a day load that hasn't
+// populated the input yet can't wipe a stored value with null.
+function targetAdjToSave() {
+  const el = document.getElementById('target-adj');
+  if (el && el.value !== '') {
+    const n = parseInt(el.value);
+    return isNaN(n) ? null : n;
+  }
+  const row = historyData.find(e => e.date === dateKey(activeDate));
+  return row && row.target_adjustment ? row.target_adjustment : null;
+}
+
+// Persist the target-adjustment input and refresh the budget display.
+function saveTargetAdj() {
+  const el = document.getElementById('target-adj');
   if (el) setFieldSaved(el, !!el.value);
   updateUI();
   autoSaveDay();
@@ -1659,7 +1701,9 @@ function updateUI() {
   const mode = currentGoalMode || 'deficit';
 
   const EB_TXT = dayEatBack() > 0 ? ` · incl. ${dayEatBack()} cardio` : '';
-  document.getElementById("cal-txt").textContent = `${cal} / ${CAL_T_EFF}` + EB_TXT + (remCal>0?` · ${remCal} left`:" · OVER");
+  const adj = dayTargetAdj();
+  const ADJ_TXT = adj < 0 ? ` · ${adj} target` : adj > 0 ? ` · +${adj} target` : '';
+  document.getElementById("cal-txt").textContent = `${cal} / ${CAL_T_EFF}` + EB_TXT + ADJ_TXT + (remCal>0?` · ${remCal} left`:" · OVER");
   document.getElementById("pro-txt").textContent = `${pro}g / ${PRO_T_EFF}g` + (remPro>0?` · ${remPro}g left`:" · ✓");
 
   // Extended bar: scale to 130% of TDEE so there's room beyond goal
@@ -2959,6 +3003,7 @@ async function autoSaveDay() {
     bpSystolic: parseInt(document.getElementById("bp-sys").value)||null,
     bpDiastolic: parseInt(document.getElementById("bp-dia").value)||null,
     cardio_eatback: eatBackToSave(),
+    target_adjustment: targetAdjToSave(),
   });
   datesWithData.add(dateKey(activeDate));
   await loadHistory();
@@ -2988,6 +3033,7 @@ async function saveDay() {
     bpSystolic: parseInt(document.getElementById("bp-sys").value)||null,
     bpDiastolic: parseInt(document.getElementById("bp-dia").value)||null,
     cardio_eatback: eatBackToSave(),
+    target_adjustment: targetAdjToSave(),
   });
   datesWithData.add(dateKey(activeDate));
   await loadHistory();
@@ -4325,11 +4371,13 @@ async function refreshInsight(forceGenerate = false) {
   // Determine color class
   const TDEE = TDEE_USER || 2100;
   const CAL_TARGET = calBudgetFor(dateKey(activeDate));  // rest-day target applies on rest days
-  const dayTypeNote = getDayType(dateKey(activeDate)) === 'rest' && REST_T_USER
+  let dayTypeNote = getDayType(dateKey(activeDate)) === 'rest' && REST_T_USER
     ? (REST_DAY_INSERTS.has(dateKey(activeDate))
       ? ' You made today a rest day, which is why the calorie goal is lower than usual — the cycle picks up tomorrow.'
       : ' Today is a scheduled rest day, which is why the calorie goal is lower than usual.')
     : '';
+  const adjToday = dayTargetAdj();
+  if (adjToday !== 0) dayTypeNote += ` You manually adjusted today's calorie target by ${adjToday > 0 ? '+' : ''}${adjToday} kcal.`;
   const PRO_T = PRO_T_TODAY;
   const proRemaining = PRO_T - pro;
   const calRemaining = CAL_TARGET - cal;  // remaining to goal, not TDEE
@@ -4423,11 +4471,13 @@ async function sendDayChat() {
     : 'nothing logged yet';
   const TDEE = TDEE_USER || 2100;
   const CAL_TARGET = calBudgetFor(dateKey(activeDate));
-  const dayTypeNote = getDayType(dateKey(activeDate)) === 'rest' && REST_T_USER
+  let dayTypeNote = getDayType(dateKey(activeDate)) === 'rest' && REST_T_USER
     ? (REST_DAY_INSERTS.has(dateKey(activeDate))
       ? ' You made today a rest day, which is why the calorie goal is lower than usual — the cycle picks up tomorrow.'
       : ' Today is a scheduled rest day, which is why the calorie goal is lower than usual.')
     : '';
+  const adjToday = dayTargetAdj();
+  if (adjToday !== 0) dayTypeNote += ` You manually adjusted today's calorie target by ${adjToday > 0 ? '+' : ''}${adjToday} kcal.`;
 
   msgs.insertAdjacentHTML('beforeend', `<div class="msg-user fade" style="justify-content:flex-end;display:flex;margin-bottom:6px;"><div class="qa-bubble">${esc(text)}</div></div>`);
   const spId = 'dsp-'+Date.now();
