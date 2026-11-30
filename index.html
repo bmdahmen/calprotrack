@@ -2308,9 +2308,9 @@ async function logFoodItem(id) {
   const weight_g = item.weight_g ? Math.round(item.weight_g * qty * 10) / 10 : null;
   const fat = trackMacros && item.fat != null ? Math.round(item.fat * qty) : null;
   const carbs = trackMacros && item.carbs != null ? Math.round(item.carbs * qty) : null;
-  const desc = qty === 1 ? item.name
-    : item.weight_g ? `${item.name} (${scaledWeightText(item.weight_g, qty)})`
-    : `${item.name} ×${qty}`;
+  // No size in the title: the weight already shows in the row's meta line,
+  // and a baked-in "(200g)" goes stale the moment the meal is scaled.
+  const desc = (qty === 1 || item.weight_g) ? item.name : `${item.name} ×${qty}`;
   await logMeal(desc, cal, pro, weight_g, fat, carbs);
   foodItemQty[id] = 1;
   const el = document.getElementById('fi-qty-' + id);
@@ -2770,9 +2770,9 @@ async function logPreset(id) {
     const weight_g = it.weight_g ? Math.round(it.weight_g * qty * 10) / 10 : null;
     const fat = trackMacros && it.fat != null ? Math.round(it.fat * qty) : null;
     const carbs = trackMacros && it.carbs != null ? Math.round(it.carbs * qty) : null;
-    const desc = qty === 1 ? it.name
-      : it.weight_g ? `${it.name} (${scaledWeightText(it.weight_g, qty)})`
-      : `${it.name} ×${qty}`;
+    // No size in the title: the weight already shows in the row's meta line,
+    // and a baked-in "(200g)" goes stale the moment the meal is scaled.
+    const desc = (qty === 1 || it.weight_g) ? it.name : `${it.name} ×${qty}`;
     meals.push({ id: newLocalId(), desc, cal: Math.round(it.cal*qty), pro: Math.round((it.pro||0)*qty), weight_g, fat, carbs, time: timeNow() });
   }
   await api('/meals/save', { date: dateKey(activeDate), meals });
@@ -3332,7 +3332,7 @@ async function calcSmartFood() {
         : `Logged: ${items[0].cal} kcal · ${items[0].pro}g protein`);
     } else {
       const r = await resolveFoodAmounts(food, weight_g, cal, pro, fat, carbs, trackMacros);
-      await logMeal(`${food} (${r.weight_g}g)`, r.cal, r.pro, r.weight_g, r.fat, r.carbs);
+      await logMeal(food, r.cal, r.pro, r.weight_g, r.fat, r.carbs);
       foodEl.value = ''; wtEl.value = ''; calEl.value = ''; proEl.value = ''; fatEl.value = ''; carbsEl.value = ''; foodEl.focus();
       toast(`Logged: ${r.cal} kcal · ${r.pro}g protein · ${r.weight_g}g`);
     }
