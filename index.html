@@ -4740,9 +4740,9 @@ async function refreshHistInsight() {
     </div>` : '';
 
   const phaseModeLabel = { deficit: 'Deficit', maintain: 'Maintain', bulk: 'Bulk' };
-  // Headline block — weight change since the current phase started, shown
-  // ahead of (and independent of) the window blocks below since it's what
-  // the user is mostly looking for: how is THIS phase going.
+  // Phase block — weight change since the current phase started, shown
+  // below (and independent of) the window blocks above: the selected
+  // window's numbers lead, and the phase total follows underneath.
   // Phase-scope intake + energy balance for the headline: same estimator as
   // the window blocks, but over the whole phase regardless of selected range.
   const curPhaseBlock = curStats ? (() => {
@@ -4780,7 +4780,6 @@ async function refreshHistInsight() {
   })() : '';
 
   rateRow.innerHTML = `
-    ${curPhaseBlock}
     <div class="hist-rate-caption">${range}D WINDOW</div>
     <div class="hist-rate-blocks">
       <div class="hist-rate-block">
@@ -4788,6 +4787,8 @@ async function refreshHistInsight() {
         <div class="hist-rate-lbl">${wLabel.toUpperCase()}</div>
         <div class="hist-rate-window">${wStartDisp.toFixed(1)} → ${wEndDisp.toFixed(1)} lbs</div>
       </div>
+      ${defBlock}
+      ${avgCalBlock}
       ${waistChangePer !== null ? `
       <div class="hist-rate-block">
         <div class="hist-rate-num ${waistChangePer < -0.05 ? 'loss' : waistChangePer > 0.05 ? 'gain' : 'neutral'}">${waistChangePer > 0 ? '+' : ''}${waistChangePer.toFixed(2)}"</div>
@@ -4795,10 +4796,9 @@ async function refreshHistInsight() {
         <div class="hist-rate-window">${waistPts[0].waistNavel}" → ${waistPts[waistPts.length-1].waistNavel}"</div>
       </div>` : ''}
       ${bfBlock}
-      ${defBlock}
-      ${avgCalBlock}
       ${avgProBlock}
-    </div>`;
+    </div>
+    ${curPhaseBlock}`;
 
   // Fingerprint: range + first/last weight + first/last waist + DEXA scans
   // + phase state (so a phase or scan edit invalidates the cached prose, not
