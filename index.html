@@ -1489,8 +1489,8 @@ function proteinTargetFor(atDate, liveWeight) {
 // A rest day inserted from the Day tab makes that date a rest day and pauses
 // the cycle: the next day picks up the cycle day the inserted day would have
 // been, so each insert moves every later cycle day one slot later. An insert
-// on a day the pattern already calls rest changes nothing, so it doesn't
-// shift the days after it.
+// on a day the cycle (as shifted by earlier inserts) already calls rest
+// changes nothing, so it doesn't shift the days after it.
 function getDayType(dateStr) {
   if (REST_DAY_INSERTS.has(dateStr)) return 'rest';
   if (!CYCLE_LEN || CYCLE_LEN < 2 || !CYCLE_PATTERN || CYCLE_PATTERN.length !== CYCLE_LEN || !CYCLE_ANCHOR) return 'train';
@@ -1498,12 +1498,18 @@ function getDayType(dateStr) {
   const d = Date.parse(dateStr + 'T12:00:00'), a = Date.parse(CYCLE_ANCHOR + 'T12:00:00');
   if (isNaN(d) || isNaN(a)) return 'train';
   const days = Math.round((d - a) / dayMs);
+  // Inserts must be judged in order: an insert only pauses the cycle if the
+  // day it lands on was a training day after earlier inserts shifted the
+  // cycle. Judging each insert against the unshifted pattern misses inserts
+  // that land on a raw rest slot but a shifted training day — e.g. 2026-12-04
+  // (raw index 3, 'R') was a training day once the 2026-11-28 insert counted,
+  // so 2026-12-05 wrongly stayed a rest day.
   let insertsBefore = 0;
-  REST_DAY_INSERTS.forEach(x => {
+  [...REST_DAY_INSERTS].sort().forEach(x => {
     if (x >= dateStr) return;
     const xd = Date.parse(x + 'T12:00:00');
     if (isNaN(xd)) return;
-    const xIdx = ((Math.round((xd - a) / dayMs) % CYCLE_LEN) + CYCLE_LEN) % CYCLE_LEN;
+    const xIdx = ((Math.round((xd - a) / dayMs) - insertsBefore) % CYCLE_LEN + CYCLE_LEN) % CYCLE_LEN;
     if (CYCLE_PATTERN[xIdx] !== 'R') insertsBefore++;
   });
   const idx = ((days - insertsBefore) % CYCLE_LEN + CYCLE_LEN) % CYCLE_LEN;
