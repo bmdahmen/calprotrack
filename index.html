@@ -1153,7 +1153,10 @@ const CAL_T = 1800, PRO_T = 120;
 // numeric rateRow is always recomputed fresh, never cached/restored) — an
 // old-format cached entry would otherwise render literally as
 // "...html...||...text..." in the AI Coach bar.
-const HIST_CACHE_VERSION = 'v12';
+// v13: trend fit capped at the last 30 days (TREND_LOOKBACK_DAYS) — cached
+// prose quoting the old full-window rate/endpoints would otherwise keep
+// replaying for up to 24h after the fix.
+const HIST_CACHE_VERSION = 'v13';
 
 const SEED_HISTORY = [
   {date:"2019-12-01",weightAM:147,notes:"Baseline adult weight"},
@@ -4562,12 +4565,17 @@ function currentPhaseStats(allSorted) {
   // cut off "how is my current phase going" once that date has passed.
   const weightPts = allSorted.filter(e => e.weightAM && e.date >= p.start_date);
   if (weightPts.length < 2) return null;
-  const first = weightPts[0], last = weightPts[weightPts.length - 1];
+  // Trend fit is capped at the last 30 days (trendWindowPts) — the phase
+  // headline uses the same recent rate as the window stats below, so the two
+  // can't disagree. `days` here is the capped span; calDays below keeps the
+  // phase length for the "(98D)" label.
+  const trendPts = trendWindowPts(weightPts);
+  const first = trendPts[0], last = trendPts[trendPts.length - 1];
   const days = Math.max(1, (new Date(last.date) - new Date(first.date)) / 86400000);
   // Same robust trend as the window stats below — one estimator everywhere, so
   // the headline rate and the window rate can't disagree with each other.
   // (theilSenTrend is hoisted; defined with the energy-balance helpers.)
-  const trend = theilSenTrend(weightPts);
+  const trend = theilSenTrend(trendPts);
   const change = trend ? trend.perDay * days : last.weightAM - first.weightAM;
   const calDays = Math.max(1, Math.round((new Date(todayKey()) - new Date(p.start_date)) / 86400000));
   // Display endpoints come off the trend line, not raw first/last weigh-ins,
@@ -4635,16 +4643,26 @@ async function refreshHistInsight() {
   // Calculate rates
   const firstW = weightPts[0], lastW = weightPts[weightPts.length-1];
   const daySpanW = Math.max(1, (new Date(lastW.date) - new Date(firstW.date)) / 86400000);
-  // Robust trend (Theil-Sen) through all weigh-ins in the window; falls back
-  // to plain endpoints when there are fewer than 3 weigh-ins.
-  const wTrend = theilSenTrend(weightPts);
-  const weightChangeLbs = wTrend ? wTrend.perDay * daySpanW : lastW.weightAM - firstW.weightAM;
-  const weightChangeSE = wTrend && wTrend.se != null ? wTrend.se * daySpanW : null;
-  const weightPerWeek = (weightChangeLbs / daySpanW) * 7;
+  // Robust trend (Theil-Sen) through the last 30 days of weigh-ins in the
+  // window (trendWindowPts) — not the whole window. A full-window fit let
+  // the fast early-bulk rebound drag the endpoint ~1.7 lbs above the scale;
+  // the 30-day cap keeps the rate and endpoints tracking recent reality.
+  // Shorter windows are untouched (the cap is a no-op below 30 days), and
+  // daySpanW above stays the full window span for the waist/BF% rates,
+  // which are raw first/last estimators, not trend fits.
+  const trendPts = trendWindowPts(weightPts);
+  const firstT = trendPts[0], lastT = trendPts[trendPts.length - 1];
+  const daySpanT = Math.max(1, (new Date(lastT.date) - new Date(firstT.date)) / 86400000);
+  const wTrend = theilSenTrend(trendPts);
+  const weightChangeLbs = wTrend ? wTrend.perDay * daySpanT : lastW.weightAM - firstW.weightAM;
+  const weightChangeSE = wTrend && wTrend.se != null ? wTrend.se * daySpanT : null;
+  const weightPerWeek = (weightChangeLbs / daySpanT) * 7;
   // Trend-line endpoints for display — raw first/last next to a robust rate
   // showed two different estimators (e.g. +2.01/wk beside "151 → 156.9").
-  const wStartDisp = wTrend ? trendValueAt(wTrend, firstW.date) : firstW.weightAM;
-  const wEndDisp = wTrend ? trendValueAt(wTrend, lastW.date) : lastW.weightAM;
+  // Endpoints sit on the capped fit's own first/last dates so rate × span
+  // still equals end − start.
+  const wStartDisp = wTrend ? trendValueAt(wTrend, firstT.date) : firstW.weightAM;
+  const wEndDisp = wTrend ? trendValueAt(wTrend, lastT.date) : lastW.weightAM;
 
   // If the selected window covers the whole current phase, the headline
   // "since phase started" rate reuses the window's trend — same data, same
@@ -4652,13 +4670,15 @@ async function refreshHistInsight() {
   // extra weigh-in shifting the robust median.)
   if (curStats && wTrend && weightPts.length && weightPts[0].date <= curStats.startDate) {
     const lastPt = weightPts[weightPts.length - 1];
-    curStats.daySpan = Math.max(1, (new Date(lastPt.date) - new Date(curStats.startDate)) / 86400000);
+    // Same capped span as the window trend above — the headline reuses the
+    // window's fit, so its change and endpoints sit on the capped line too.
+    curStats.daySpan = Math.max(1, (new Date(lastPt.date) - new Date(firstT.date)) / 86400000);
     curStats.change = wTrend.perDay * curStats.daySpan;
     curStats.perWeek = wTrend.perDay * 7;
     curStats.se = wTrend.se;
     // Keep the displayed endpoints on the same trend line as the rate —
     // raw first/last weigh-ins would disagree with it (same bug as #2).
-    curStats.startWeight = trendValueAt(wTrend, curStats.startDate);
+    curStats.startWeight = trendValueAt(wTrend, firstT.date);
     curStats.endWeight = trendValueAt(wTrend, lastPt.date);
   }
 
@@ -4708,9 +4728,9 @@ async function refreshHistInsight() {
   // Estimated average daily energy balance implied by the window's weight
   // change (fat/lean energy densities + muscle split), and — when intake was
   // logged for enough of the window — the maintenance intake it implies.
-  const imbalance = dailyEnergyImbalance(weightChangeLbs, daySpanW);
+  const imbalance = dailyEnergyImbalance(weightChangeLbs, daySpanT);
   const kcalPerLb = kcalPerLbFor(weightChangeLbs);
-  const imbalanceSE = weightChangeSE != null ? (weightChangeSE * kcalPerLb) / daySpanW : null;
+  const imbalanceSE = weightChangeSE != null ? (weightChangeSE * kcalPerLb) / daySpanT : null;
   const muscleSharePct = Math.round(muscleShareFor(weightChangeLbs) * 100);
   const calDaysArr = pts.filter(e => e.calories && e.date < todayKey());
   const avgEaten = calDaysArr.length ? calDaysArr.reduce((s, e) => s + e.calories, 0) / calDaysArr.length : null;
@@ -5823,6 +5843,23 @@ function muscleShareFor(deltaW) {
 // estimator — the median of every pairwise slope — which shrugs off outlier
 // stretches without any tuning. Residual noise around the fit becomes a
 // standard error so the TDEE can be shown with an honest ± band.
+// TREND_LOOKBACK_DAYS caps that fit at the most recent 30 days: a fit
+// through the whole bulk let the fast early rebound (Sep dip → fast climb)
+// drag the endpoint ~1.7 lbs above the scale. The cap keeps the rate and
+// endpoints tracking recent reality; shorter windows are untouched.
+const TREND_LOOKBACK_DAYS = 30;
+function trendWindowPts(weightPts) {
+  // weightPts: [{date, weightAM}] sorted ascending. Returns the weigh-ins
+  // from the last TREND_LOOKBACK_DAYS before the latest point — or the full
+  // set when fewer than 3 fall inside the cap, so the estimator still has
+  // data on sparse windows.
+  if (!weightPts || weightPts.length < 2) return weightPts;
+  const lastDate = new Date(weightPts[weightPts.length - 1].date);
+  const cutoff = new Date(lastDate);
+  cutoff.setDate(cutoff.getDate() - TREND_LOOKBACK_DAYS);
+  const capped = weightPts.filter(e => new Date(e.date) >= cutoff);
+  return capped.length >= 3 ? capped : weightPts;
+}
 function theilSenTrend(weightPts) {
   // weightPts: [{date, weightAM}] sorted ascending. Returns {perDay, se} in
   // lbs/day, or null when the window has fewer than 3 weigh-ins.
