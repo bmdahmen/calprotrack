@@ -1992,7 +1992,7 @@ function foodItemRowHtml(f) {
       <div class="fi-controls">
         <div class="qty-stepper">
           <button type="button" class="qty-btn" onclick="event.stopPropagation();bumpFoodItemQty('${f.id}',-1)">－</button>
-          <input type="number" inputmode="decimal" step="0.1" min="0.1" class="qty-val-input" id="fi-qty-${f.id}" value="${qty}" onclick="event.stopPropagation()" onchange="setFoodItemQty('${f.id}', this.value)">
+          <input type="number" inputmode="decimal" step="0.1" min="0.5" class="qty-val-input" id="fi-qty-${f.id}" value="${qty}" onclick="event.stopPropagation()" onchange="setFoodItemQty('${f.id}', this.value)">
           <button type="button" class="qty-btn" onclick="event.stopPropagation();bumpFoodItemQty('${f.id}',1)">＋</button>
         </div>
         <button class="icon-btn" onclick="event.stopPropagation();openFoodItemServingWizard('${f.id}')" title="Adjust servings">🎚️</button>
@@ -2172,7 +2172,9 @@ function updateFoodItemWeightDisplay(id, qty) {
 
 function bumpFoodItemQty(id, delta) {
   const cur = foodItemQty[id] || 1;
-  const next = Math.round(Math.max(0.1, Math.min(20, cur + delta)) * 100) / 100;
+  // Floor is 0.5, not 0.1: tapping − on a 1-serving item should land on a
+  // half serving, not a tenth.
+  const next = Math.round(Math.max(0.5, Math.min(20, cur + delta)) * 100) / 100;
   foodItemQty[id] = next;
   const el = document.getElementById('fi-qty-' + id);
   if (el) el.value = next;
@@ -2182,7 +2184,7 @@ function bumpFoodItemQty(id, delta) {
 function setFoodItemQty(id, value) {
   const qty = parseFloat(value);
   const cur = foodItemQty[id] || 1;
-  const next = (isFinite(qty) && qty > 0) ? Math.round(Math.min(20, qty) * 100) / 100 : cur;
+  const next = (isFinite(qty) && qty > 0) ? Math.round(Math.max(0.5, Math.min(20, qty)) * 100) / 100 : cur;
   foodItemQty[id] = next;
   const el = document.getElementById('fi-qty-' + id);
   if (el) el.value = next;
